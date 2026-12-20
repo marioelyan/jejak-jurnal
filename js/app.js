@@ -268,7 +268,89 @@ function fotoHtml(post) {
   const ids = post.media.filter((id) => S.media.has(id));
   if (!ids.length) return '';
   const kelas = ids.length === 1 ? 'satu' : ids.length === 2 ? 'dua' : 'banyak';
-  return `<div class="foto-grid ${kelas}">${ids.map((id) => `<img src="${urlUntuk(id)}" alt="Foto pada tulisan" loading="lazy">`).join('')}</div>`;
+  return `<div class="foto-grid ${kelas}">${ids.map((id, i) => `<button type="button" class="foto-tombol" data-aksi="buka-foto" data-id="${post.id}" data-indeks="${i}" aria-label="Lihat foto ${i + 1} dari ${ids.length} layar penuh"><img src="${urlUntuk(id)}" alt="Foto pada tulisan" loading="lazy"></button>`).join('')}</div>`;
+}
+
+// ---------- Pratinjau foto layar penuh ----------
+// Lapisan tersendiri di atas lembar, supaya komposer di bawahnya tetap utuh.
+// Hanya menampilkan object URL yang sudah ada; data tidak disentuh.
+
+let lightbox = null; // { urls, indeks, el, pemicu }
+
+function gambarLightbox() {
+  if (!lightbox) return;
+  const { urls, indeks, el } = lightbox;
+  const img = el.querySelector('.lightbox-foto');
+  img.src = urls[indeks];
+  img.alt = `Foto ${indeks + 1} dari ${urls.length}`;
+  const penunjuk = el.querySelector('.lightbox-penunjuk');
+  if (penunjuk) penunjuk.textContent = `${indeks + 1}/${urls.length}`;
+  const sebelum = el.querySelector('.lightbox-sebelum');
+  const sesudah = el.querySelector('.lightbox-sesudah');
+  if (sebelum) sebelum.disabled = indeks === 0;
+  if (sesudah) sesudah.disabled = indeks === urls.length - 1;
+}
+
+function geserLightbox(arah) {
+  if (!lightbox) return;
+  const baru = Math.min(lightbox.urls.length - 1, Math.max(0, lightbox.indeks + arah));
+  if (baru !== lightbox.indeks) { lightbox.indeks = baru; gambarLightbox(); }
+}
+
+function tutupLightbox() {
+  if (!lightbox) return;
+  const { el, pemicu } = lightbox;
+  lightbox = null;
+  el.remove();
+  // Kembalikan kunci scroll sesuai keadaan di bawahnya (lembar masih terbuka?).
+  document.body.style.overflow = $('#lapisan').innerHTML ? 'hidden' : '';
+  pemicu?.focus?.({ preventScroll: true });
+}
+
+function bukaLightbox(urls, indeks = 0, pemicu = null) {
+  const daftar = urls.filter(Boolean);
+  if (!daftar.length) return;
+  tutupLightbox();
+  const el = document.createElement('div');
+  el.className = 'lightbox';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', 'Pratinjau foto');
+  el.innerHTML = `
+    <button type="button" class="lightbox-tutup" aria-label="Tutup pratinjau foto">×</button>
+    ${daftar.length > 1 ? '<div class="lightbox-penunjuk" aria-live="polite"></div>' : ''}
+    <img class="lightbox-foto" alt="">
+    ${daftar.length > 1 ? `
+      <button type="button" class="lightbox-nav lightbox-sebelum" aria-label="Foto sebelumnya">‹</button>
+      <button type="button" class="lightbox-nav lightbox-sesudah" aria-label="Foto berikutnya">›</button>` : ''}`;
+  document.body.appendChild(el);
+  lightbox = { urls: daftar, indeks: Math.min(daftar.length - 1, Math.max(0, indeks)), el, pemicu };
+  document.body.style.overflow = 'hidden';
+  gambarLightbox();
+
+  el.querySelector('.lightbox-tutup').addEventListener('click', (e) => { e.stopPropagation(); tutupLightbox(); });
+  el.querySelector('.lightbox-sebelum')?.addEventListener('click', (e) => { e.stopPropagation(); geserLightbox(-1); });
+  el.querySelector('.lightbox-sesudah')?.addEventListener('click', (e) => { e.stopPropagation(); geserLightbox(1); });
+
+  let awal = null, baruGeser = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.isPrimary) awal = { x: e.clientX, y: e.clientY };
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (!awal || !e.isPrimary) return;
+    const dx = e.clientX - awal.x, dy = e.clientY - awal.y;
+    awal = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      baruGeser = Date.now();
+      geserLightbox(dx < 0 ? 1 : -1);
+    }
+  });
+  el.addEventListener('pointercancel', () => { awal = null; });
+  // Ketuk latar (bukan foto atau tombol) menutup; ketukan sisa geseran diabaikan.
+  el.addEventListener('click', (e) => {
+    if (e.target === el && Date.now() - baruGeser > 350) tutupLightbox();
+  });
+  el.querySelector('.lightbox-tutup').focus({ preventScroll: true });
 }
 
 function postHtml(post, { garis = false, konteks = true } = {}) {
@@ -738,7 +820,7 @@ function pratinjauHtml() {
   const k = S.komposer;
   if (!k.media.length) return '';
   return `<div class="pratinjau">${k.media.map((m, i) => `<figure>
-    <img src="${m.url}" alt="Pratinjau foto ${i + 1}">
+    <button type="button" class="foto-tombol" data-aksi="buka-foto-komposer" data-id="${i}" aria-label="Lihat foto ${i + 1} dari ${k.media.length} layar penuh"><img src="${m.url}" alt="Pratinjau foto ${i + 1}"></button>
     <button class="buang" data-aksi="buang-foto" data-id="${i}" aria-label="Hapus foto ${i + 1}">×</button>
   </figure>`).join('')}</div>`;
 }
@@ -1000,6 +1082,14 @@ async function tangani(aksi, id, el) {
     case 'simpan-komposer': await simpanKomposer(); break;
     case 'tambah-foto': $('#k-file')?.click(); break;
     case 'buang-foto': S.komposer.media.splice(Number(id), 1); gambarKomposer(); break;
+    case 'buka-foto': {
+      const p = postById(id);
+      if (p) bukaLightbox(p.media.filter((mid) => S.media.has(mid)).map(urlUntuk), Number(el.dataset.indeks) || 0, el);
+      break;
+    }
+    case 'buka-foto-komposer':
+      if (S.komposer) bukaLightbox(S.komposer.media.map((m) => m.url), Number(id) || 0, el);
+      break;
     case 'pilih-jenis':
       S.komposer.type = id;
       gambarKomposer(); break;
@@ -1173,7 +1263,15 @@ document.addEventListener('click', (e) => {
   if (el.dataset.aksi === 'tutup-lembar-luar' && e.target !== el) return;
   tangani(el.dataset.aksi, el.dataset.id, el).catch((err) => { console.error(err); toast(`Ada yang gagal: ${err.message}`); });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') tutupLembar(); });
+document.addEventListener('keydown', (e) => {
+  if (lightbox) {
+    if (e.key === 'Escape') tutupLightbox();
+    else if (e.key === 'ArrowLeft') geserLightbox(-1);
+    else if (e.key === 'ArrowRight') geserLightbox(1);
+    return; // lembar di bawah pratinjau tidak ikut tertutup
+  }
+  if (e.key === 'Escape') tutupLembar();
+});
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* aplikasi tetap jalan tanpa service worker */ });
