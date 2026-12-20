@@ -108,22 +108,22 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 }
 .avatar.besar { width: 76px; height: 76px; font-size: 30px; }
 
-.post { display: flex; gap: 12px; padding: 22px 0; border-bottom: 1px solid var(--border); }
+.post { display: flex; gap: 12px; padding: 15px 0; border-bottom: 1px solid var(--border); }
 .post .rel { display: flex; flex-direction: column; align-items: center; }
-.post .garis { width: 2px; flex: 1; background: var(--border); margin-top: 8px; border-radius: 2px; min-height: 14px; }
+.post .garis { width: 2px; flex: 1; background: var(--border); margin-top: 6px; border-radius: 2px; min-height: 10px; }
 .post .isi { flex: 1; min-width: 0; }
 .post .kepala-post { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
 .post .nama { font-weight: 700; font-size: 15px; }
 .post .waktu { color: var(--muted); font-size: 13.5px; }
 .post .menu { margin-left: auto; color: var(--muted); width: 40px; height: 32px; font-size: 18px; letter-spacing: 1px; align-self: flex-start; }
-.post .teks { line-height: 1.52; margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; }
-.post .label-jenis { font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 4px 0 7px; }
-.post .label-bab { font-weight: 700; margin: 6px 0 2px; }
-.post .label-konteks { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 4px; }
-.post .meta { color: var(--muted); font-size: 13.5px; margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.post .teks { line-height: 1.52; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; }
+.post .label-jenis { font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 2px 0 4px; }
+.post .label-bab { font-weight: 700; margin: 4px 0 2px; }
+.post .label-konteks { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 2px; }
+.post .meta { color: var(--muted); font-size: 13.5px; margin-top: 7px; display: flex; gap: 8px; flex-wrap: wrap; }
 .post .meta .tag { color: var(--accent); font-weight: 600; }
 .post.disorot { background: var(--sorot); border-radius: var(--radius); padding-left: 12px; padding-right: 12px; margin: 0 -12px; }
-.aksi-post { display: flex; gap: 6px; margin-top: 12px; margin-left: -8px; }
+.aksi-post { display: flex; gap: 6px; margin-top: 5px; margin-left: -8px; }
 .aksi-post button {
   color: var(--muted); min-height: 40px; padding: 6px 9px; border-radius: 999px;
   display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600;
@@ -134,7 +134,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .cari .ikon-cari svg { width: 18px; height: 18px; }
 .tanda svg { width: 32px; height: 32px; }
 
-.foto-grid { display: grid; gap: 6px; margin-top: 14px; border-radius: var(--radius); overflow: hidden; }
+.foto-grid { display: grid; gap: 6px; margin-top: 10px; border-radius: var(--radius); overflow: hidden; }
 .foto-grid.satu { grid-template-columns: 1fr; }
 .foto-grid.dua { grid-template-columns: 1fr 1fr; }
 .foto-grid.banyak { grid-template-columns: 1fr 1fr 1fr; }
