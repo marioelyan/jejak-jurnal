@@ -20,6 +20,7 @@ const IKON = {
   balas: svg('<path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5Z"/>'),
   tandai: svg('<path d="M6 3h12v18l-6-4.5L6 21Z"/>'),
   foto: svg('<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="m5 19 5-5 3 3 3-3 3 3"/>'),
+  unduh: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>'),
   jejak: svg('<path d="M5 19c4 0 4-6 8-6s4-6 7-6"/><circle cx="5" cy="19" r="1.8" fill="currentColor"/><circle cx="20" cy="7" r="1.8" fill="currentColor"/>'),
 };
 
@@ -470,8 +471,8 @@ function layarArsip() {
   } else {
     const hari = aktif().filter((p) => M.dayKey(p.createdAt) === S.hariDipilih).sort(M.urutLama);
     bawah = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:26px">
-        <h2 style="font-size:18px;margin:0">${esc(M.tanggalPanjang(M.parseDayKey(S.hariDipilih)))}</h2>
-        <button class="btn sekunder" data-aksi="ekspor-periode">Ekspor</button>
+        <h2 style="font-size:18px;margin:0;flex:1;min-width:0">${esc(M.tanggalPanjang(M.parseDayKey(S.hariDipilih)))}</h2>
+        <button class="btn sekunder ikon-saja" data-aksi="ekspor-periode" aria-label="Ekspor periode" title="Ekspor periode">${IKON.unduh}</button>
       </div>` + (hari.length ? hari.map((p) => postHtml(p)).join('')
         : kosongHtml('Tidak ada tulisan', 'Hari ini lewat tanpa catatan. Tidak apa-apa.'));
   }
