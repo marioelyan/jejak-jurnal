@@ -15,7 +15,9 @@ export function newPost(fields = {}) {
   const id = fields.id || uid();
   return {
     id,
-    type: fields.type || (fields.storyId ? 'cerita' : 'catatan'),
+    // Cerita selalu mengikuti storyId. Data lama tanpa jenis jurnal tetap
+    // dibaca apa adanya sebagai catatan; tidak ada migrasi yang menebak-nebak.
+    type: fields.storyId ? 'cerita' : (['catatan', 'jurnal'].includes(fields.type) ? fields.type : 'catatan'),
     body: fields.body || '',
     createdAt: fields.createdAt || now,
     editedAt: fields.editedAt || null,
@@ -66,6 +68,15 @@ export function jam(iso) {
   const d = new Date(iso);
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getHours())}.${p(d.getMinutes())}`;
+}
+
+// Penanda kecil di bawah nama/waktu, seperti prototipe:
+// "Catatan", "Jurnal", atau "Cerita · Bab 6".
+export function labelJenis(post) {
+  if (post.storyId || post.type === 'cerita') {
+    return post.chapter != null ? `Cerita · Bab ${post.chapter}` : 'Cerita';
+  }
+  return post.type === 'jurnal' ? 'Jurnal' : 'Catatan';
 }
 
 // "Diedit · 21.45" atau "Diedit · 19 Des · 21.45" bila beda hari dari pembuatan.

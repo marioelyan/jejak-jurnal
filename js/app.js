@@ -157,8 +157,9 @@ function postHtml(post, { garis = false, konteks = true } = {}) {
         <span class="waktu">${esc(M.labelWaktuPost(post))}${edit ? ` · ${esc(edit)}` : ''}</span>
         <button class="menu" data-aksi="menu-post" data-id="${post.id}" aria-label="Menu tulisan">···</button>
       </div>
+      <div class="label-jenis">${esc(M.labelJenis(post))}</div>
       ${konteks && cerita ? `<div class="label-konteks">${esc(cerita.title)}</div>` : ''}
-      ${post.chapterTitle || post.chapter != null ? `<div class="label-bab">${post.chapter != null ? `Bab ${post.chapter}` : ''}${post.chapterTitle ? `${post.chapter != null ? ' — ' : ''}${esc(post.chapterTitle)}` : ''}</div>` : ''}
+      ${post.chapterTitle ? `<div class="label-bab">${esc(post.chapterTitle)}</div>` : ''}
       <p class="teks">${esc(post.body)}</p>
       ${fotoHtml(post)}
       ${meta ? `<div class="meta">${meta}</div>` : ''}
@@ -494,6 +495,7 @@ function bukaKomposer(pilihan = {}) {
     threadId: pilihan.threadId ?? p?.threadId ?? null,
     parentId: pilihan.parentId ?? p?.parentId ?? null,
     storyId: pilihan.storyId ?? p?.storyId ?? null,
+    type: p?.type ?? pilihan.type ?? 'catatan',
     body: p?.body ?? pilihan.body ?? '',
     mood: p?.mood || '',
     tagsText: (p?.tags || []).map((t) => '#' + t).join(' '),
@@ -521,6 +523,9 @@ function gambarKomposer() {
       <span class="judul">${esc(judulKomposer())}</span>
       <button class="btn" data-aksi="simpan-komposer" id="k-simpan" ${k.body.trim() || k.media.length ? '' : 'disabled'}>Simpan</button>
     </div>
+    ${!k.storyId && !k.parentId ? `<div class="lapangan" style="margin-top:4px"><span class="nama">Jenis tulisan</span>
+      <span class="chip-baris">${[['catatan', 'Catatan'], ['jurnal', 'Jurnal']].map(([id, nama]) => `<button type="button" class="chip" data-aksi="pilih-jenis" data-id="${id}" aria-pressed="${k.type === id}">${nama}</button>`).join('')}</span>
+    </div>` : ''}
     ${k.storyId ? `<label class="lapangan" style="margin-top:4px"><span class="nama">${babBerikut ? `Judul bab ${babBerikut} (boleh kosong)` : 'Judul bab'}</span>
       <input class="isian" id="k-bab" value="${esc(k.chapterTitle)}" placeholder="Judul bab"></label>` : ''}
     <div style="display:flex;gap:12px">${avatarHtml()}
@@ -577,11 +582,12 @@ async function simpanKomposer() {
 
   if (k.postId) {
     const p = postById(k.postId);
-    const berubah = p.body !== body || p.mood !== k.mood || p.chapterTitle !== k.chapterTitle.trim()
+    const berubah = p.body !== body || (!p.storyId && p.type !== k.type) || p.mood !== k.mood || p.chapterTitle !== k.chapterTitle.trim()
       || JSON.stringify(p.tags) !== JSON.stringify(tags) || JSON.stringify(p.media) !== JSON.stringify(mediaIds);
     tutupLembar();
     if (!berubah) { toast('Tidak ada perubahan'); return; }
     Object.assign(p, { body, mood: k.mood, tags, media: mediaIds, chapterTitle: k.chapterTitle.trim() });
+    if (!p.storyId) p.type = k.type;
     p.editedAt = new Date().toISOString();
     p.version += 1;
     await simpanPost(p);
@@ -592,7 +598,7 @@ async function simpanKomposer() {
   }
 
   const post = M.newPost({
-    body, mood: k.mood, tags, media: mediaIds,
+    body, mood: k.mood, tags, media: mediaIds, type: k.type,
     threadId: k.storyId ? null : (k.threadId || undefined),
     parentId: k.parentId, storyId: k.storyId,
     chapter: k.storyId ? babCerita(k.storyId).length + 1 : null,
@@ -806,11 +812,11 @@ async function tangani(aksi, id, el) {
       if (id === 'cari-beranda') S.cari = ''; else S.cariArsip = '';
       render({ fokus: id }); break;
     case 'tulis-baru': bukaKomposer({ body: S.drafInline }); break;
-    case 'komposer-penuh': bukaKomposer({ body: S.drafInline }); break;
+    case 'komposer-penuh': bukaKomposer({ body: S.drafInline, type: 'jurnal' }); break;
     case 'simpan-inline': {
       const body = S.drafInline.trim();
       if (!body) break;
-      const post = M.newPost({ body, tags: M.kumpulkanTag('', body) });
+      const post = M.newPost({ body, type: 'jurnal', tags: M.kumpulkanTag('', body) });
       await simpanPost(post, 'buat');
       S.drafInline = ''; S.sorotId = post.id; S.tab = 'hari-ini';
       render(); toast('Tersimpan di perangkat ini');
@@ -821,6 +827,9 @@ async function tangani(aksi, id, el) {
     case 'simpan-komposer': await simpanKomposer(); break;
     case 'tambah-foto': $('#k-file')?.click(); break;
     case 'buang-foto': S.komposer.media.splice(Number(id), 1); gambarKomposer(); break;
+    case 'pilih-jenis':
+      S.komposer.type = id;
+      gambarKomposer(); break;
     case 'pilih-mood':
       S.komposer.mood = S.komposer.mood === id ? '' : id;
       gambarKomposer(); break;
@@ -865,7 +874,7 @@ async function tangani(aksi, id, el) {
     }
     case 'lanjut-utas': {
       const p = postById(id);
-      bukaKomposer({ threadId: p.threadId, parentId: p.id });
+      bukaKomposer({ threadId: p.threadId, parentId: p.id, type: p.type });
       break;
     }
     case 'buka-utas': S.layar = 'utas'; S.utasId = id; render(); window.scrollTo(0, 0); break;
