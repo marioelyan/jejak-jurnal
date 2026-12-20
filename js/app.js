@@ -684,7 +684,7 @@ function layarProfil() {
     <div class="daftar">
       <button data-aksi="ekspor-vault"><span>Ekspor seluruh vault</span><span class="keterangan">ZIP · Markdown + foto</span></button>
       <button data-aksi="impor-vault"><span>Impor vault</span><span class="keterangan">Dari ZIP Jejak</span></button>
-      <button data-aksi="buka-draf"><span>Draf</span><span class="keterangan">${S.drafts.length} belum selesai · di perangkat ini saja</span></button>
+      <button data-aksi="buka-draf"><span>Draf</span><span class="keterangan">${S.drafts.length}</span></button>
       <button data-aksi="nav" data-id="tong-sampah"><span>Tong sampah</span><span class="keterangan">${sampah} tulisan</span></button>
     </div>
     <h2 class="bagian">Pengaturan</h2>

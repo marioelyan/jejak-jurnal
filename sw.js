@@ -8,7 +8,7 @@
 // sebagian pembaruan latar belum selesai, dan aplikasi gagal membuka
 // penyimpanannya (terbukti di Safari, 20 Des 2026). Versi baru hanya masuk
 // sebagai service worker baru yang utuh.
-const VERSI = 'jejak-v14';
+const VERSI = 'jejak-v15';
 const CANGKANG = [
   './',
   'index.html',
