@@ -1,7 +1,9 @@
-// Jejak Tahap 1 — jurnal offline-first, semua data di IndexedDB perangkat ini.
-// Belum ada akun, server, atau sinkronisasi; itu Tahap 2.
+// Jejak — jurnal offline-first. Semua tulisan berhasil di IndexedDB
+// perangkat ini dulu; sinkronisasi ke repo GitHub privat (bila disambung)
+// berjalan di belakangnya dan tidak pernah memblokir menulis.
 import * as M from './model.js';
 import * as DB from './db.js';
+import * as SYNC from './sync.js';
 import { buatZip, bacaZip } from './zip.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -39,6 +41,11 @@ const S = {
   sorotId: null,
   drafInline: '',
   komposer: null,
+  sync: null,            // {owner, repo, token, lastSyncAt} — token hanya di perangkat ini
+  statusSync: 'lokal',   // lokal | menunggu | menyinkronkan | tersinkron | gagal
+  galatSync: '',
+  antrean: 0,
+  tombstones: { posts: {}, media: {} },
 };
 
 const aktif = () => S.posts.filter((p) => !p.deletedAt);
@@ -81,6 +88,10 @@ async function muat() {
   S.posts = await DB.ambilSemua('posts');
   S.stories = await DB.ambilSemua('stories');
   S.media = new Map((await DB.ambilSemua('media')).map((m) => [m.id, m]));
+  S.sync = await DB.ambilKv('sync');
+  S.tombstones = (await DB.ambilKv('tombstones')) || { posts: {}, media: {} };
+  S.antrean = (await DB.ambilSemua('queue')).length;
+  S.statusSync = S.sync ? (S.antrean ? 'menunggu' : 'tersinkron') : 'lokal';
   const kini = new Date();
   S.bulanArsip = { y: kini.getFullYear(), m: kini.getMonth() };
 }
@@ -91,6 +102,7 @@ async function simpanPost(post, jenis = 'ubah') {
   await DB.catatPerubahan(jenis, 'post', post.id);
   const i = S.posts.findIndex((p) => p.id === post.id);
   if (i >= 0) S.posts[i] = post; else S.posts.push(post);
+  tandaiBerubah();
 }
 
 async function simpanCerita(cerita) {
@@ -99,6 +111,123 @@ async function simpanCerita(cerita) {
   await DB.catatPerubahan('ubah', 'story', cerita.id);
   const i = S.stories.findIndex((s) => s.id === cerita.id);
   if (i >= 0) S.stories[i] = cerita; else S.stories.push(cerita);
+  tandaiBerubah();
+}
+
+// ---------- Sinkronisasi GitHub (Tahap 2) ----------
+
+let fetchSync = (...a) => fetch(...a);
+let timerSync = null;
+let syncBerjalan = false;
+
+function tandaiBerubah() {
+  DB.ambilSemua('queue').then((q) => { S.antrean = q.length; }).catch(() => {});
+  if (!S.sync) return;
+  if (S.statusSync !== 'menyinkronkan') S.statusSync = 'menunggu';
+  clearTimeout(timerSync);
+  timerSync = setTimeout(() => jalankanSinkron(), 4000);
+}
+
+function labelStatusSync() {
+  if (!S.sync) return 'Offline · di perangkat ini';
+  if (S.statusSync === 'menyinkronkan') return 'Menyinkronkan…';
+  if (S.statusSync === 'gagal') return 'Sinkron gagal · data aman';
+  if (S.statusSync === 'menunggu') return navigator.onLine ? 'Menunggu sinkron' : 'Offline · menunggu sinkron';
+  return 'Tersinkron · GitHub';
+}
+
+async function jalankanSinkron({ manual = false } = {}) {
+  if (!S.sync || syncBerjalan) return;
+  if (!navigator.onLine) { S.statusSync = 'menunggu'; if (manual) { render(); toast('Sedang offline. Perubahanmu menunggu dengan aman.'); } return; }
+  syncBerjalan = true;
+  S.statusSync = 'menyinkronkan'; S.galatSync = '';
+  render();
+  const antreanAwal = await DB.ambilSemua('queue');
+  // Hapus permanen dari sebelum sinkronisasi ada tetap tercatat di antrean.
+  for (const q of antreanAwal) {
+    if (q.jenis === 'hapus-permanen' && q.entitas === 'post' && !S.tombstones.posts[q.entitasId]) {
+      S.tombstones.posts[q.entitasId] = q.pada;
+    }
+  }
+  const fotoLokal = structuredClone({
+    profil: S.profil, posts: S.posts, stories: S.stories, tombstones: S.tombstones,
+  });
+  try {
+    const h = await SYNC.sinkronkan({
+      owner: S.sync.owner, repo: S.sync.repo, token: S.sync.token, fetchFn: fetchSync,
+      lokal: {
+        ...fotoLokal,
+        media: [...S.media.values()].map(({ id, name, type }) => ({ id, name, type })),
+        base: await DB.ambilKv('syncBase'),
+      },
+      ambilMediaBytes: async (id) => {
+        const m = S.media.get(id);
+        return m ? new Uint8Array(await m.blob.arrayBuffer()) : null;
+      },
+    });
+
+    // Tulisan yang diubah pengguna selagi sinkronisasi berjalan tidak ditimpa;
+    // antreannya tetap ada dan putaran berikutnya yang mengirimnya.
+    const antreanKini = new Map((await DB.ambilSemua('queue')).map((q) => [q.id, q.pada]));
+    const berubahDiTengah = new Set(antreanKini.size
+      ? [...antreanKini].filter(([id, pada]) => antreanAwal.find((q) => q.id === id)?.pada !== pada)
+          .map(([id]) => id.split(':').slice(1).join(':'))
+      : []);
+    const idAwal = new Set(fotoLokal.posts.map((p) => p.id));
+    const idHasil = new Set(h.posts.map((p) => p.id));
+    for (const p of h.posts) {
+      if (berubahDiTengah.has(p.id)) continue;
+      await DB.simpan('posts', p);
+      const i = S.posts.findIndex((x) => x.id === p.id);
+      if (i >= 0) S.posts[i] = p; else S.posts.push(p);
+    }
+    for (const id of idAwal) {
+      if (!idHasil.has(id) && !berubahDiTengah.has(id)) {
+        await DB.hapus('posts', id);
+        S.posts = S.posts.filter((x) => x.id !== id);
+      }
+    }
+    for (const c of h.stories) {
+      if (berubahDiTengah.has(c.id)) continue;
+      await DB.simpan('stories', c);
+      const i = S.stories.findIndex((x) => x.id === c.id);
+      if (i >= 0) S.stories[i] = c; else S.stories.push(c);
+    }
+    for (const m of h.mediaBaru) {
+      const rekaman = { id: m.id, blob: new Blob([m.bytes], { type: m.type }), name: m.name, type: m.type, createdAt: new Date().toISOString() };
+      await DB.simpan('media', rekaman);
+      S.media.set(m.id, rekaman); S.urlMedia.delete(m.id);
+    }
+    for (const id of h.mediaHapus) {
+      await DB.hapus('media', id); S.media.delete(id); S.urlMedia.delete(id);
+    }
+    if (h.profil && !berubahDiTengah.has('profil')) {
+      S.profil = h.profil;
+      await DB.simpanKv('profil', S.profil);
+    }
+    S.tombstones = h.tombstones;
+    await DB.simpanKv('tombstones', S.tombstones);
+    await DB.simpanKv('syncBase', h.base);
+    for (const q of antreanAwal) {
+      if (antreanKini.get(q.id) === q.pada) await DB.hapus('queue', q.id);
+    }
+    S.antrean = (await DB.ambilSemua('queue')).length;
+    S.sync.lastSyncAt = new Date().toISOString();
+    await DB.simpanKv('sync', S.sync);
+    S.statusSync = S.antrean ? 'menunggu' : 'tersinkron';
+    render();
+    if (h.konflik) toast(`${h.konflik} tulisan berubah di dua perangkat. Versimu disimpan sebagai #konflik.`);
+    else if (manual) toast('Tersinkron');
+    if (S.antrean) tandaiBerubah();
+    return h;
+  } catch (e) {
+    S.statusSync = navigator.onLine ? 'gagal' : 'menunggu';
+    S.galatSync = e.message;
+    render();
+    if (manual) toast(e.message);
+  } finally {
+    syncBerjalan = false;
+  }
 }
 
 // ---------- Foto ----------
@@ -129,6 +258,7 @@ async function simpanMediaBaru(blob, namaAsli = '') {
   await DB.simpan('media', rekaman);
   await DB.catatPerubahan('buat', 'media', id);
   S.media.set(id, rekaman);
+  tandaiBerubah();
   return id;
 }
 
@@ -350,9 +480,11 @@ function layarProfil() {
       <button data-aksi="ubah-identitas"><span>Ubah nama, username &amp; avatar</span><span class="keterangan">›</span></button>
       <div class="baris"><span>Tema</span><span class="keterangan">Mengikuti sistem</span></div>
       <div class="baris"><span>Penyimpanan</span><span class="keterangan" id="info-simpan">Di perangkat ini</span></div>
-      <div class="baris"><span>Sinkronisasi</span><span class="keterangan">Belum disambung</span></div>
+      <button data-aksi="nav" data-id="sinkronisasi"><span>Sinkronisasi GitHub</span><span class="keterangan">${S.sync ? esc(labelStatusSync()) : 'Belum disambung'} ›</span></button>
     </div>
-    <p class="ringkas" style="line-height:1.52;margin-top:22px">Jejak Tahap 1 menyimpan semuanya di perangkat ini saja. Ekspor vault secara berkala dan simpan ZIP-nya di Files sebagai cadangan.</p>
+    <p class="ringkas" style="line-height:1.52;margin-top:22px">${S.sync
+      ? 'Tulisanmu tersimpan di perangkat ini dulu, lalu tersinkron ke repo privatmu. Ekspor vault tetap ada sebagai cadangan yang bisa kamu pegang sendiri.'
+      : 'Saat ini semuanya hanya ada di perangkat ini. Sambungkan repo GitHub privat, atau ekspor vault secara berkala dan simpan ZIP-nya di Files.'}</p>
     <input type="file" id="file-impor" accept=".zip,application/zip" class="sembunyi" aria-label="Pilih ZIP vault">`;
 }
 
@@ -371,20 +503,58 @@ function layarTongSampah() {
       : kosongHtml('Tong sampah kosong', 'Tidak ada tulisan yang menunggu keputusan.')}`;
 }
 
+function layarSinkronisasi() {
+  const kembali = S.profil
+    ? '<button class="kembali" data-aksi="nav" data-id="profil">‹ Profil</button>'
+    : '<button class="kembali" data-aksi="ke-onboarding">‹ Kembali</button>';
+  if (!S.sync) {
+    return `${kembali}
+    <h1 class="judul-layar">Sinkronisasi GitHub</h1>
+    <p class="ringkas" style="line-height:1.52">Jurnalmu tetap ditulis offline di perangkat ini. Saat ada internet, Jejak menyinkronkannya sebagai file Markdown dan foto ke satu repo <strong>privat</strong> milikmu, supaya bisa pulih di perangkat baru. Repo publik akan ditolak.</p>
+    <label class="lapangan"><span class="nama">Pemilik repo</span>
+      <input class="isian" id="s-owner" value="marioelyan" autocapitalize="none" autocomplete="off"></label>
+    <label class="lapangan"><span class="nama">Nama repo privat</span>
+      <input class="isian" id="s-repo" value="jejak-vault" autocapitalize="none" autocomplete="off"></label>
+    <label class="lapangan"><span class="nama">Token GitHub</span>
+      <input class="isian" id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <p class="ringkas" style="line-height:1.52">Pakai fine-grained token yang hanya boleh mengakses repo vault ini, dengan izin Contents baca-tulis. Token hanya tinggal di perangkat ini — tidak masuk repo, ekspor, atau catatan mana pun.</p>
+    <p class="ringkas" id="s-galat" role="alert" style="color:var(--danger)">${esc(S.galatSync)}</p>
+    <button class="btn penuh" data-aksi="hubungkan-sync" id="s-hubungkan">Hubungkan dan sinkronkan</button>`;
+  }
+  const terakhir = S.sync.lastSyncAt
+    ? `${M.tanggalSedang(S.sync.lastSyncAt)} · ${M.jam(S.sync.lastSyncAt)}` : 'Belum pernah';
+  return `${kembali}
+    <h1 class="judul-layar">Sinkronisasi GitHub</h1>
+    <p class="ringkas" style="line-height:1.52">Terhubung ke repo privat <strong>${esc(S.sync.owner)}/${esc(S.sync.repo)}</strong>. Menulis selalu berhasil di perangkat ini dulu; sinkronisasi menyusul saat online.</p>
+    <div class="daftar">
+      <div class="baris"><span>Status</span><span class="keterangan">${esc(labelStatusSync())}</span></div>
+      <div class="baris"><span>Terakhir tersinkron</span><span class="keterangan">${esc(terakhir)}</span></div>
+      <div class="baris"><span>Perubahan menunggu</span><span class="keterangan">${S.antrean}</span></div>
+    </div>
+    ${S.galatSync ? `<p class="ringkas" role="alert" style="color:var(--danger);line-height:1.52">${esc(S.galatSync)}</p>` : ''}
+    <button class="btn penuh" data-aksi="sinkron-sekarang" ${S.statusSync === 'menyinkronkan' ? 'disabled' : ''}>Sinkronkan sekarang</button>
+    <button class="btn penuh sekunder" data-aksi="putuskan-sync" style="margin-top:10px;color:var(--danger)">Putuskan dan hapus token dari perangkat ini</button>
+    <p class="ringkas" style="line-height:1.52;margin-top:18px">Memutuskan tidak menghapus jurnal di perangkat ini maupun di repo. Tokennya saja yang dibuang dari perangkat ini; token di GitHub bisa kamu cabut kapan pun dari pengaturan GitHub.</p>`;
+}
+
 // ---------- Kerangka & onboarding ----------
 
 function render({ fokus = null } = {}) {
   const app = $('#app');
+  if (!S.profil && S.layar === 'sinkronisasi') {
+    app.innerHTML = `<div class="kolom"><main>${layarSinkronisasi()}</main></div>`;
+    return;
+  }
   if (!S.profil) { app.innerHTML = onboardingHtml(); pasangOnboarding(); return; }
   const layar = {
     beranda: layarBeranda, arsip: layarArsip, cerita: layarCerita, profil: layarProfil,
-    utas: layarUtas, 'detail-cerita': layarDetailCerita, 'tong-sampah': layarTongSampah,
+    utas: layarUtas, 'detail-cerita': layarDetailCerita, 'tong-sampah': layarTongSampah, sinkronisasi: layarSinkronisasi,
   }[S.layar]();
-  const navAktif = { utas: 'beranda', 'detail-cerita': 'cerita', 'tong-sampah': 'profil' }[S.layar] || S.layar;
+  const navAktif = { utas: 'beranda', 'detail-cerita': 'cerita', 'tong-sampah': 'profil', sinkronisasi: 'profil' }[S.layar] || S.layar;
   const item = (id, nama, ikon) => `<button data-aksi="nav" data-id="${id}" ${navAktif === id ? 'aria-current="page"' : ''}>${ikon}${nama}</button>`;
   app.innerHTML = `<div class="kolom">
       <header class="kepala"><div class="baris-judul">
-        <span class="merek">Jejak</span><span class="offline">Offline · di perangkat ini</span>
+        <span class="merek">Jejak</span><span class="offline">${esc(labelStatusSync())}</span>
       </div></header>
       <main>${layar}</main>
     </div>
@@ -448,6 +618,7 @@ function onboardingHtml() {
       <input class="isian" id="ob-username" autocomplete="username" autocapitalize="none" placeholder="mis. mario"></label>
     <p class="ringkas" id="ob-galat" role="alert"></p>
     <button class="btn penuh" id="ob-mulai" type="button">Mulai menulis</button>
+    <button class="btn penuh sekunder" data-aksi="nav" data-id="sinkronisasi" style="margin-top:10px">Sudah punya vault? Hubungkan GitHub</button>
     <p class="ringkas" style="margin-top:18px;line-height:1.52">Nama dan foto ini hanya label di perangkatmu sendiri, bukan akun. Bisa diubah kapan pun di Profil.</p>
   </main>`;
 }
@@ -467,7 +638,7 @@ function pasangOnboarding() {
     if (!nama) { galat.textContent = 'Isi nama dulu, ya.'; return; }
     if (!/^[a-z0-9._-]{2,30}$/.test(username)) { galat.textContent = 'Username 2–30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.'; return; }
     const avatarId = avatarOnboarding ? await simpanMediaBaru(avatarOnboarding, 'avatar') : null;
-    S.profil = { nama, username, avatarId, dibuatPada: new Date().toISOString() };
+    S.profil = { nama, username, avatarId, dibuatPada: new Date().toISOString(), updatedAt: new Date().toISOString() };
     await DB.simpanKv('profil', S.profil);
     await DB.mintaPenyimpananPersisten();
     render();
@@ -711,6 +882,7 @@ async function imporVault(file) {
       const type = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic' }[ext] || 'application/octet-stream';
       const rekaman = { id, blob: new Blob([e.data], { type }), name: nama, type, createdAt: new Date().toISOString() };
       await DB.simpan('media', rekaman);
+      await DB.catatPerubahan('impor', 'media', id);
       S.media.set(id, rekaman);
       mediaBaru++;
     }
@@ -725,6 +897,7 @@ async function imporVault(file) {
       postBaru++;
     } catch { rusak++; }
   }
+  tandaiBerubah();
   render();
   bukaLembar(`
     <div class="lembar-kepala"><span style="width:56px"></span><span class="judul">Impor selesai</span><span style="width:56px"></span></div>
@@ -863,12 +1036,16 @@ async function tangani(aksi, id, el) {
       const p = postById(id);
       await DB.hapus('posts', id);
       await DB.catatPerubahan('hapus-permanen', 'post', id);
+      S.tombstones.posts[id] = new Date().toISOString();
       S.posts = S.posts.filter((x) => x.id !== id);
       for (const mid of p?.media || []) {
         if (!S.posts.some((x) => x.media.includes(mid)) && S.profil.avatarId !== mid) {
           await DB.hapus('media', mid); S.media.delete(mid); S.urlMedia.delete(mid);
+          S.tombstones.media[mid] = new Date().toISOString();
         }
       }
+      await DB.simpanKv('tombstones', S.tombstones);
+      tandaiBerubah();
       tutupLembar(); render(); toast('Dihapus permanen');
       break;
     }
@@ -941,14 +1118,49 @@ async function tangani(aksi, id, el) {
       break;
     case 'impor-vault': $('#file-impor')?.click(); break;
     case 'ubah-identitas': lembarIdentitas(); break;
+    case 'ke-onboarding': S.layar = 'beranda'; render(); break;
+    case 'hubungkan-sync': {
+      const owner = $('#s-owner').value.trim();
+      const repo = $('#s-repo').value.trim();
+      const token = $('#s-token').value.trim();
+      const galat = $('#s-galat');
+      if (!owner || !repo || !token) { galat.textContent = 'Isi pemilik, nama repo, dan tokennya dulu.'; break; }
+      $('#s-hubungkan').disabled = true;
+      try {
+        await SYNC.periksaRepo({ owner, repo, token, fetchFn: fetchSync });
+      } catch (e) {
+        S.galatSync = e.message;
+        render();
+        break;
+      }
+      S.sync = { owner, repo, token, lastSyncAt: null };
+      S.galatSync = '';
+      await DB.simpanKv('sync', S.sync);
+      await jalankanSinkron({ manual: true });
+      if (S.profil && S.layar === 'sinkronisasi') render();
+      break;
+    }
+    case 'sinkron-sekarang': await jalankanSinkron({ manual: true }); break;
+    case 'putuskan-sync':
+      konfirmasi('Putuskan sinkronisasi?', 'Token dihapus dari perangkat ini. Jurnal di perangkat ini dan di repo privatmu tetap utuh; kamu bisa menghubungkan lagi kapan pun.', 'Putuskan dan hapus token', 'putuskan-sync-ya', '');
+      break;
+    case 'putuskan-sync-ya':
+      clearTimeout(timerSync);
+      S.sync = null; S.statusSync = 'lokal'; S.galatSync = '';
+      await DB.simpanKv('sync', null);
+      await DB.simpanKv('syncBase', null);
+      tutupLembar(); render(); toast('Token dihapus dari perangkat ini');
+      break;
     case 'simpan-identitas': {
       const nama = $('#i-nama').value.trim();
       const username = $('#i-username').value.trim().replace(/^@/, '').toLowerCase();
       if (!nama) { $('#i-galat').textContent = 'Nama tidak boleh kosong.'; break; }
       if (!/^[a-z0-9._-]{2,30}$/.test(username)) { $('#i-galat').textContent = 'Username 2–30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.'; break; }
       if (avatarUbah) S.profil.avatarId = await simpanMediaBaru(avatarUbah, 'avatar');
-      Object.assign(S.profil, { nama, username });
+      Object.assign(S.profil, { nama, username, updatedAt: new Date().toISOString() });
       await DB.simpanKv('profil', S.profil);
+      await DB.catatPerubahan('ubah', 'profil', 'profil');
+      tandaiBerubah();
       tutupLembar(); render(); toast('Identitas diperbarui');
       break;
     }
@@ -968,9 +1180,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localho
 }
 
 // Kait kecil untuk pengujian otomatis; tidak mengirim apa pun ke mana pun.
-window.__jejak = { S, M, DB, render, simpanPost, imporVault, fileVault, buatZip, bacaZip };
+window.__jejak = { S, M, DB, render, simpanPost, imporVault, fileVault, buatZip, bacaZip,
+  jalankanSinkron, aturFetchSync: (f) => { fetchSync = f; } };
 
-muat().then(render).catch((err) => {
+window.addEventListener('online', () => jalankanSinkron());
+window.addEventListener('offline', () => { if (S.sync && S.statusSync !== 'menyinkronkan') { S.statusSync = S.antrean ? 'menunggu' : S.statusSync; render(); } });
+
+muat().then(() => { render(); jalankanSinkron(); }).catch((err) => {
   $('#app').innerHTML = `<main class="onboarding"><h1>Jejak tidak bisa dibuka</h1>
     <p class="pengantar">Penyimpanan lokal browser tidak tersedia: ${esc(err.message)}. Coba keluar dari mode privat, lalu muat ulang.</p></main>`;
 });

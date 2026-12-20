@@ -1,12 +1,12 @@
-# Jejak — Tahap 1
+# Jejak
 
 Jurnal harian, cerita berseri, dan penulisan pribadi. Timeline berisi hidupmu
 sendiri: tanpa akun, tanpa pengikut, tanpa algoritme, tanpa server.
 
-Tahap 1 adalah aplikasi lokal yang benar-benar menyimpan data di perangkat
-(IndexedDB). Sinkronisasi ke repo GitHub privat dan penerbitan lewat
-GitHub Pages adalah Tahap 2 dan 3; belum ada di kode ini, dan tidak ada
-token atau jaringan yang dipakai untuk data.
+Offline-first: setiap tulisan berhasil di IndexedDB perangkat ini dulu.
+Bila disambung, salinannya tersinkron ke satu repo GitHub **privat** milik
+pengguna sebagai file Markdown dan foto sungguhan. Tanpa sinkronisasi,
+aplikasi tetap utuh dipakai lokal.
 
 Nama "Jejak" masih nama kerja.
 
@@ -63,32 +63,50 @@ dan cerita disusun aplikasi dari metadata ini, bukan salinan data kedua.
 Format yang sama akan dipakai repo privat pada Tahap 2 dan, bila jadi,
 aplikasi native nanti.
 
-Setiap perubahan juga dicatat ke antrean `queue` di IndexedDB. Tahap 1 hanya
-mencatat; tidak ada yang dikirim ke mana pun.
+Setiap perubahan juga dicatat ke antrean `queue` di IndexedDB.
+
+## Sinkronisasi GitHub
+
+**Profil → Sinkronisasi GitHub.** Tokennya fine-grained, hanya repo vault
+itu, izin Contents baca-tulis; token hanya tinggal di perangkat dan tidak
+pernah masuk repo, ekspor, atau log. Repo publik ditolak sebelum menulis.
+
+Repo vault berbentuk file yang terbaca tanpa aplikasi: satu Markdown per
+postingan di `entries/`, foto biner asli di `media/`, `stories/<id>.json`,
+`profile.json`, `vault.json`, dan `tombstones.json` untuk hapus permanen.
+README pemilik repo tidak disentuh. Satu sinkronisasi menjadi satu commit
+lewat Git Data API. Tong sampah ikut tersinkron; tulisan yang diubah di dua
+perangkat tidak hilang — versi repo menjadi utama dan versi perangkat ini
+disimpan sebagai tulisan `#konflik`. Aplikasi kosong dapat memulihkan
+semuanya dari repo, termasuk lewat tombol hubungkan di layar awal.
+
+Repo privat bukan enkripsi ujung-ke-ujung: GitHub menyimpan Markdown yang
+bisa dibaca, tulisan yang dihapus permanen tetap ada di riwayat Git, dan
+foto yang banyak membuat repo membengkak.
 
 ZIP ditulis dan dibaca sendiri (`js/zip.js`, metode store, pembaca juga
 mendukung deflate) supaya tidak ada dependensi atau CDN.
 
 ## Backup
 
-Sampai sinkronisasi ada, satu-satunya cadangan adalah ekspor manual:
-**Profil → Ekspor seluruh vault**, lalu simpan ZIP-nya di Files atau tempat
-lain yang aman. Penyimpanan browser di iOS bisa dibersihkan sistem bila ruang
-sempit atau aplikasi lama tidak dibuka, jadi ekspor berkala itu penting,
-bukan formalitas. Aplikasi meminta persistent storage bila browser mendukung,
-tetapi iOS tidak menjanjikannya.
+Tanpa sinkronisasi, satu-satunya cadangan adalah ekspor manual:
+**Profil → Ekspor seluruh vault**. Penyimpanan PWA di iOS bisa dibersihkan
+sistem, dan menghapus ikon Layar Utama juga dapat menghapus datanya — itu
+terbukti di iPhone sungguhan. Dengan sinkronisasi, kejadian seperti itu
+cukup berarti menghubungkan lagi dan data ditarik kembali. Ekspor vault
+tetap berguna sebagai cadangan yang dipegang sendiri, dan tidak pernah
+memuat token.
 
 ## Batas yang diketahui
 
-- Belum ada sinkronisasi, akun, atau multi-perangkat (Tahap 2).
 - Belum ada kunci Face ID; PWA di iOS tidak punya pengunci aplikasi sejati.
 - Folder vault yang hidup di Files tidak mungkin di PWA; salinan kerja ada di
   IndexedDB, ZIP ekspor adalah salinan manual.
 - Foto HEIC yang tidak bisa didekode canvas disimpan apa adanya dan mungkin
   tidak tampil di browser non-Safari. Foto besar diperkecil ke maks 2048px.
-- Belum diuji di iPhone fisik. Pengujian dilakukan di Chrome headless
-  (lihat `../app-tests/`): 13 uji unit dan 22 uji alur, termasuk reload
-  offline sungguhan dari cache service worker.
+- Sinkronisasi diuji melawan mock Git Data API lokal dan alur Chrome
+  headless (lihat `../app-tests/`); sambungan pertama ke GitHub sungguhan
+  dan perilaku Safari tetap perlu dibuktikan di iPhone.
 
 ## Berkas
 
@@ -98,5 +116,6 @@ js/app.js    antarmuka dan alur
 js/model.js  model murni: Markdown, tanggal, pencarian, kenangan
 js/db.js     IndexedDB
 js/zip.js    ZIP tanpa dependensi
+js/sync.js   sinkronisasi repo GitHub privat (Git Data API)
 icons/       ikon grafit buatan sendiri
 ```
