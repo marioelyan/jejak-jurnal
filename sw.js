@@ -1,6 +1,14 @@
 // Service worker Jejak. Hanya bekerja di HTTPS atau localhost.
 // Naikkan VERSI setiap rilis supaya cangkang lama dibuang.
-const VERSI = 'jejak-v13';
+//
+// Cangkang satu versi itu ATOMIK: semua file diambil sekali saat install
+// (melewati cache HTTP), lalu hanya disajikan dari cache versi ini. Tidak ada
+// pembaruan per file di belakang layar dan navigasi tidak mengambil jaringan
+// dulu -- cara lama itu bisa mencampur app.js baru dengan db.js lama bila
+// sebagian pembaruan latar belum selesai, dan aplikasi gagal membuka
+// penyimpanannya (terbukti di Safari, 20 Des 2026). Versi baru hanya masuk
+// sebagai service worker baru yang utuh.
+const VERSI = 'jejak-v14';
 const CANGKANG = [
   './',
   'index.html',
@@ -31,7 +39,16 @@ async function ambilIkon(jalur) {
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(VERSI);
-    await c.addAll(CANGKANG);
+    // cache:'reload' melewati cache HTTP (GitHub Pages menyuruh simpan 10
+    // menit), supaya tidak ada file basi menyusup ke cangkang baru. Satu file
+    // gagal = instalasi gagal seluruhnya; versi lama tetap melayani utuh.
+    try {
+      await Promise.all(CANGKANG.map(async (j) => {
+        const r = await fetch(new Request(j, { cache: 'reload' }));
+        if (!r.ok) throw new Error('cangkang gagal: ' + j);
+        await c.put(j, r);
+      }));
+    } catch (err) { await caches.delete(VERSI); throw err; }
     // Ikon tidak boleh menggagalkan instalasi/offline.
     await Promise.allSettled(IKON.map(async (j) => c.put(j, await ambilIkon(j))));
     await self.skipWaiting();
@@ -63,24 +80,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Navigasi: jaringan dulu supaya versi baru cepat sampai, cache bila offline.
-  if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request)
-        .then((r) => { const salinan = r.clone(); caches.open(VERSI).then((c) => c.put('index.html', salinan)); return r; })
-        .catch(() => caches.match('index.html')),
-    );
-    return;
-  }
-
-  // Aset cangkang: tampilkan cache, perbarui di belakang layar.
-  e.respondWith(
-    caches.match(e.request).then((tersimpan) => {
-      const jaringan = fetch(e.request).then((r) => {
-        if (r.ok) { const salinan = r.clone(); caches.open(VERSI).then((c) => c.put(e.request, salinan)); }
-        return r;
-      }).catch(() => tersimpan);
-      return tersimpan || jaringan;
-    }),
-  );
+  // Navigasi dan aset cangkang: hanya dari cache versi ini. Jaringan hanya
+  // bila cache benar-benar tidak punya (mis. kunjungan pertama), dan hasilnya
+  // TIDAK disimpan ke cache versi -- menyimpan per file adalah cara campuran
+  // antarversi lahir.
+  e.respondWith((async () => {
+    const c = await caches.open(VERSI);
+    if (e.request.mode === 'navigate') {
+      return (await c.match('index.html')) || fetch(e.request);
+    }
+    return (await c.match(e.request, { ignoreSearch: true })) || fetch(e.request);
+  })());
 });

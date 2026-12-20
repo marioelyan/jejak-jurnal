@@ -1558,6 +1558,14 @@ document.addEventListener('keydown', (e) => {
 });
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  // Versi baru yang utuh mengambil alih: muat ulang sekali supaya halaman ini
+  // tidak terus menjalankan kode lama di atas cache baru. Draf sudah tersimpan
+  // otomatis, jadi tulisan yang belum selesai tidak hilang.
+  const sudahAdaPengendali = !!navigator.serviceWorker.controller;
+  let memuatUlang = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (sudahAdaPengendali && !memuatUlang) { memuatUlang = true; location.reload(); }
+  });
   navigator.serviceWorker.register('sw.js').catch(() => { /* aplikasi tetap jalan tanpa service worker */ });
 }
 
@@ -1577,5 +1585,6 @@ window.addEventListener('offline', () => { if (S.sync && S.statusSync !== 'menyi
 
 muat().then(() => { render(); jalankanSinkron(); }).catch((err) => {
   $('#app').innerHTML = `<main class="onboarding"><h1>Jejak tidak bisa dibuka</h1>
-    <p class="pengantar">Penyimpanan lokal browser tidak tersedia: ${esc(err.message)}. Coba keluar dari mode privat, lalu muat ulang.</p></main>`;
+    <p class="pengantar">Penyimpanan di perangkat ini tidak bisa dibuka: ${esc(err.message)}</p>
+    <p class="pengantar">Tulisan yang sudah tersinkron tetap aman di GitHub. Coba muat ulang halaman ini; bila Jejak juga terbuka di tab lain, tutup tab itu dulu. Jangan hapus ikon aplikasi atau data Safari — itu tidak diperlukan dan bisa membuang data lokal.</p></main>`;
 });
