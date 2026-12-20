@@ -322,3 +322,6 @@ textarea.isian-besar:focus { outline: none; }
 .pilih-avatar { display: flex; align-items: center; gap: 16px; margin: 22px 0 4px; }
 .kembali { color: var(--muted); font-weight: 650; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
 .sembunyi { display: none !important; }
+
+.kepala-cerita { display: flex; align-items: center; justify-content: space-between; }
+.menu-cerita { color: var(--muted); width: 44px; height: 44px; font-size: 18px; letter-spacing: 1px; }

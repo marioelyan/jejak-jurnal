@@ -1,6 +1,6 @@
 // Service worker Jejak. Hanya bekerja di HTTPS atau localhost.
 // Naikkan VERSI setiap rilis supaya cangkang lama dibuang.
-const VERSI = 'jejak-v9';
+const VERSI = 'jejak-v10';
 const CANGKANG = [
   './',
   'index.html',

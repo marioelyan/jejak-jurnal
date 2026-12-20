@@ -259,6 +259,20 @@ async function satuPutaran({ klien, cabang, kunciRepo, lokal, ambilMediaBytes, s
     else ditarik++;
   }
 
+  // Invarian keamanan: cerita terhapus yang masih punya bab aktif hasil
+  // gabungan (mis. perangkat lain menambah/memulihkan bab selagi cerita
+  // ini dihapus) dihidupkan kembali, supaya babnya tidak pernah yatim
+  // tak terlihat. Penghapusan biasa tidak terpengaruh: bab-babnya ikut
+  // terhapus dalam gabungan yang sama, jadi tidak ada bab aktif tersisa.
+  for (const s of hasilCerita.values()) {
+    if (s.deletedAt && [...hasilPost.values()].some((p) => p.storyId === s.id && !p.deletedAt)) {
+      s.deletedAt = null;
+      s.version = (s.version || 1) + 1;
+      s.updatedAt = sekarang;
+      tulis.set(`stories/${s.id}.json`, enc.encode(jsonCantik(s)));
+    }
+  }
+
   // Profil: perangkat kosong memulihkan profil repo; selain itu yang terbaru.
   let profil = lokal.profil || null;
   if (profilJauh && (!profil || (!lokal.posts.length && postJauh.size && jsonStabil(profil) !== jsonStabil(profilJauh)))) {

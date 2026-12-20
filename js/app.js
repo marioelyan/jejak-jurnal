@@ -510,9 +510,10 @@ function layarCerita() {
 
 function layarDetailCerita() {
   const s = ceritaById(S.ceritaId);
-  if (!s) { S.layar = 'cerita'; return layarCerita(); }
+  if (!s || s.deletedAt) { S.layar = 'cerita'; return layarCerita(); }
   const bab = babCerita(s.id);
-  return `<button class="kembali" data-aksi="nav" data-id="cerita">‹ Cerita</button>
+  return `<div class="kepala-cerita"><button class="kembali" data-aksi="nav" data-id="cerita">‹ Cerita</button>
+    <button class="menu-cerita" data-aksi="menu-cerita" data-id="${s.id}" aria-label="Menu cerita">···</button></div>
     <h1 class="judul-layar">${esc(s.title)}</h1>
     ${s.description ? `<p class="ringkas" style="line-height:1.52">${esc(s.description)}</p>` : ''}
     <p class="ringkas">${bab.length} bab · ${bab.reduce((n, p) => n + M.jumlahKata(p.body), 0)} kata</p>
@@ -980,6 +981,7 @@ async function imporVault(file) {
       postBaru++;
     } catch { rusak++; }
   }
+  for (const p of S.posts) await hidupkanCerita(p);
   tandaiBerubah();
   render();
   bukaLembar(`
@@ -996,6 +998,30 @@ async function imporVault(file) {
 }
 
 // ---------- Menu & lembar lain ----------
+
+// Bab aktif tidak pernah yatim: cerita yang ditandai terhapus (cangkangnya
+// sengaja tidak dimusnahkan) hidup kembali begitu satu babnya dipulihkan
+// atau diimpor dalam keadaan aktif.
+async function hidupkanCerita(post) {
+  if (!post?.storyId || post.deletedAt) return false;
+  const s = ceritaById(post.storyId);
+  if (!s?.deletedAt) return false;
+  s.deletedAt = null; s.version = (s.version || 1) + 1;
+  await simpanCerita(s);
+  return true;
+}
+
+function menuCerita(id) {
+  const s = ceritaById(id);
+  if (!s) return;
+  bukaLembar(`
+    <div class="lembar-kepala"><button class="batal" data-aksi="tutup-lembar">Batal</button>
+      <span class="judul">Cerita</span><span style="width:56px"></span></div>
+    <div class="menu-aksi">
+      ${babCerita(id).length ? `<button data-aksi="ekspor-cerita" data-id="${id}">Ekspor cerita <span class="keterangan">Markdown</span></button>` : ''}
+      <button class="bahaya" data-aksi="hapus-cerita" data-id="${id}">Hapus cerita</button>
+    </div>`);
+}
 
 function menuPost(id) {
   const p = postById(id);
@@ -1117,7 +1143,34 @@ async function tangani(aksi, id, el) {
       const p = postById(id);
       p.deletedAt = null; p.version += 1;
       await simpanPost(p);
-      render(); toast('Tulisan dipulihkan');
+      const hidup = await hidupkanCerita(p);
+      render(); toast(hidup ? 'Bab dan ceritanya dipulihkan' : 'Tulisan dipulihkan');
+      break;
+    }
+    case 'menu-cerita': menuCerita(id); break;
+    case 'hapus-cerita': {
+      const s = ceritaById(id);
+      if (!s || s.deletedAt) break;
+      const n = babCerita(id).length;
+      konfirmasi('Hapus cerita?', n
+        ? `\u201c${s.title}\u201d (${n} bab) akan hilang dari daftar Cerita. Bab-babnya masuk tong sampah dan masih bisa dipulihkan; memulihkan satu bab akan menghidupkan kembali ceritanya.`
+        : `\u201c${s.title}\u201d belum punya bab, jadi tidak ada yang masuk tong sampah. Cerita ini akan hilang dari daftar Cerita.`,
+        'Hapus cerita', 'hapus-cerita-ya', id);
+      break;
+    }
+    case 'hapus-cerita-ya': {
+      const s = ceritaById(id);
+      if (!s || s.deletedAt) { tutupLembar(); break; }
+      const sekarang = new Date().toISOString();
+      const bab = babCerita(id);
+      // Bab dulu ke tong sampah, baru cangkangnya ditandai terhapus.
+      // Cangkang tidak dimusnahkan supaya pemulihan dan sinkronisasi
+      // selalu punya cerita untuk dihidupkan kembali.
+      for (const p of bab) { p.deletedAt = sekarang; p.version += 1; await simpanPost(p, 'hapus'); }
+      s.deletedAt = sekarang; s.version = (s.version || 1) + 1;
+      await simpanCerita(s);
+      tutupLembar(); S.layar = 'cerita'; S.ceritaId = null; render(); window.scrollTo(0, 0);
+      toast(bab.length ? 'Cerita dihapus · babnya di tong sampah' : 'Cerita dihapus');
       break;
     }
     case 'hapus-permanen':
