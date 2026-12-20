@@ -31,7 +31,6 @@ const S = {
   urlMedia: new Map(),   // id -> object URL
   layar: 'beranda',      // beranda | arsip | cerita | profil | utas | detail-cerita | tong-sampah
   tab: 'hari-ini',
-  cari: '',
   cariArsip: '',
   moodArsip: '',
   bulanArsip: null,      // {y, m}
@@ -417,14 +416,8 @@ function layarBeranda() {
     const hari = catatan().filter((p) => M.dayKey(p.createdAt) === hariIni).sort(M.urutLama);
     const kata = hari.reduce((n, p) => n + M.jumlahKata(p.body), 0);
     isi = `<h1 class="tanggal-besar">${esc(M.tanggalPanjang(new Date()))}</h1>
-      <p class="ringkas">${hari.length} catatan · ${kata} kata</p>
-      ${cariHtml('cari-beranda', S.cari, 'Cari kata kunci atau #tag')}`;
-    if (S.cari.trim()) {
-      const hasil = M.cariPost(aktif(), S.cari).sort(M.urutBaru);
-      isi += hasil.length
-        ? `<p class="ringkas">${hasil.length} hasil untuk “${esc(S.cari.trim())}”</p>` + hasil.map((p) => postHtml(p)).join('')
-        : kosongHtml('Tidak ada yang cocok', 'Coba kata lain, atau periksa lagi tag-nya.');
-    } else {
+      <p class="ringkas">${hari.length} catatan · ${kata} kata</p>`;
+    {
       isi += `<div class="komposer-inline">${avatarHtml()}
         <div class="isi">
           <textarea id="inline" rows="2" placeholder="Apa yang terjadi hari ini?" aria-label="Tulis catatan cepat">${esc(S.drafInline)}</textarea>
@@ -675,7 +668,6 @@ function render({ fokus = null } = {}) {
 }
 
 function pasangInputLayar() {
-  $('#cari-beranda')?.addEventListener('input', (e) => { S.cari = e.target.value; render({ fokus: 'cari-beranda' }); });
   $('#cari-arsip')?.addEventListener('input', (e) => { S.cariArsip = e.target.value; render({ fokus: 'cari-arsip' }); });
   $('#mood-arsip')?.addEventListener('change', (e) => { S.moodArsip = e.target.value; render(); });
   const inline = $('#inline');
@@ -873,7 +865,7 @@ async function simpanKomposer() {
   S.sorotId = post.id;
   if (post.storyId) { S.layar = 'detail-cerita'; S.ceritaId = post.storyId; }
   else if (post.parentId) { S.layar = 'utas'; S.utasId = post.threadId; }
-  else { S.layar = 'beranda'; S.tab = 'hari-ini'; S.cari = ''; }
+  else { S.layar = 'beranda'; S.tab = 'hari-ini'; }
   render();
   toast('Tersimpan di perangkat ini');
 }
@@ -1073,7 +1065,7 @@ async function tangani(aksi, id, el) {
     case 'nav': S.layar = id; S.sorotId = null; render(); window.scrollTo(0, 0); break;
     case 'tab': S.tab = id; render(); window.scrollTo(0, 0); break;
     case 'bersihkan-cari':
-      if (id === 'cari-beranda') S.cari = ''; else S.cariArsip = '';
+      S.cariArsip = '';
       render({ fokus: id }); break;
     case 'tulis-baru': bukaKomposer({ body: S.drafInline }); break;
     case 'komposer-penuh': bukaKomposer({ body: S.drafInline, type: 'jurnal' }); break;
