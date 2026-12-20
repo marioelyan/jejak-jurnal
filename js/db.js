@@ -1,8 +1,10 @@
 // IndexedDB Jejak. Semua data tinggal di perangkat ini pada Tahap 1.
 
 const NAMA_DB = 'jejak';
-const VERSI_DB = 1;
-export const STORES = ['kv', 'posts', 'stories', 'media', 'queue'];
+const VERSI_DB = 2;
+// v2 menambah 'drafts' (draf otomatis lokal). Migrasi hanya membuat store
+// yang belum ada; data lama tidak disentuh sama sekali.
+export const STORES = ['kv', 'posts', 'stories', 'media', 'queue', 'drafts'];
 
 let dbPromise = null;
 

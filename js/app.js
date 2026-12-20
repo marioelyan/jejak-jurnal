@@ -40,6 +40,8 @@ const S = {
   ceritaId: null,
   sorotId: null,
   drafInline: '',
+  drafts: [],           // draf otomatis, hanya di perangkat ini
+  kembaliDraf: 'beranda',
   teksTerbuka: new Set(), // id tulisan yang sedang dibuka penuh; hanya sesi ini
   komposer: null,
   sync: null,            // {owner, repo, token, lastSyncAt} — token hanya di perangkat ini
@@ -91,6 +93,8 @@ async function muat() {
   S.media = new Map((await DB.ambilSemua('media')).map((m) => [m.id, m]));
   S.sync = await DB.ambilKv('sync');
   S.tombstones = (await DB.ambilKv('tombstones')) || { posts: {}, media: {} };
+  S.drafts = await DB.ambilSemua('drafts');
+  S.drafInline = S.drafts.find((d) => d.id === 'inline')?.body || '';
   S.antrean = (await DB.ambilSemua('queue')).length;
   S.statusSync = S.sync ? (S.antrean ? 'menunggu' : 'tersinkron') : 'lokal';
   const kini = new Date();
@@ -113,6 +117,107 @@ async function simpanCerita(cerita) {
   const i = S.stories.findIndex((s) => s.id === cerita.id);
   if (i >= 0) S.stories[i] = cerita; else S.stories.push(cerita);
   tandaiBerubah();
+}
+
+// ---------- Draf otomatis (lokal saja) ----------
+// Draf tinggal di store 'drafts' perangkat ini: tidak masuk posts, tidak
+// diantrekan, tidak tersinkron ke GitHub, dan tidak ikut ekspor vault —
+// vault hanya berisi tulisan yang sudah diputuskan. Foto draf yang belum
+// disimpan ikut sebagai Blob di dalam rekaman draf, bukan di store media,
+// jadi sinkronisasi dan ekspor tidak pernah melihatnya.
+
+const drafById = (id) => S.drafts.find((d) => d.id === id);
+
+function drafBerisi(k) {
+  return !!(k.body.trim() || k.media.length || k.chapterTitle.trim() || k.tagsText.trim() || k.mood);
+}
+
+// Draf edit hanya ada bila isinya benar-benar beda dari tulisan aslinya.
+function drafEditBerbeda(k) {
+  const p = postById(k.postId);
+  if (!p) return true;
+  const mediaK = k.media.map((m) => m.id || 'baru');
+  return p.body !== k.body.trim() || (!p.storyId && p.type !== k.type) || p.mood !== k.mood
+    || p.chapterTitle !== k.chapterTitle.trim()
+    || (p.tags || []).map((t) => '#' + t).join(' ') !== k.tagsText.trim()
+    || JSON.stringify(p.media) !== JSON.stringify(mediaK);
+}
+
+async function tulisDraf(d) {
+  d.diubahPada = new Date().toISOString();
+  await DB.simpan('drafts', d);
+  const i = S.drafts.findIndex((x) => x.id === d.id);
+  if (i >= 0) S.drafts[i] = d; else S.drafts.push(d);
+}
+
+async function hapusDrafId(id) {
+  if (!id) return;
+  await DB.hapus('drafts', id);
+  S.drafts = S.drafts.filter((d) => d.id !== id);
+}
+
+let timerDraf = null, timerDrafInline = null;
+
+async function simpanDrafKomposerSekarang() {
+  const k = S.komposer;
+  if (!k || k.selesai || !k.drafId) return;
+  if (!drafBerisi(k) || (k.postId && !drafEditBerbeda(k))) { await hapusDrafId(k.drafId); return; }
+  await tulisDraf({
+    id: k.drafId, konteks: k.konteks, postId: k.postId, threadId: k.threadId,
+    parentId: k.parentId, storyId: k.storyId, type: k.type, body: k.body,
+    mood: k.mood, tagsText: k.tagsText, chapterTitle: k.chapterTitle,
+    media: k.media.map((m) => (m.id ? { id: m.id } : { id: null, blob: m.blob, namaAsli: m.namaAsli || '' })),
+    dibuatPada: drafById(k.drafId)?.dibuatPada || new Date().toISOString(),
+  });
+}
+
+function jadwalSimpanDraf() {
+  clearTimeout(timerDraf);
+  timerDraf = setTimeout(() => simpanDrafKomposerSekarang().catch(() => {}), 350);
+}
+
+async function simpanDrafInlineSekarang() {
+  if (!S.drafInline.trim()) { await hapusDrafId('inline'); return; }
+  await tulisDraf({ id: 'inline', konteks: 'inline', postId: null, threadId: null, parentId: null,
+    storyId: null, type: 'jurnal', body: S.drafInline, mood: '', tagsText: '', chapterTitle: '',
+    media: [], dibuatPada: drafById('inline')?.dibuatPada || new Date().toISOString() });
+}
+
+function jadwalSimpanDrafInline() {
+  clearTimeout(timerDrafInline);
+  timerDrafInline = setTimeout(() => simpanDrafInlineSekarang().catch(() => {}), 350);
+}
+
+// Konteks yatim tidak pernah membuang tulisan: drafnya diubah jadi tulisan
+// biasa dan alasannya dikatakan terus terang di komposer.
+function siapkanDraf(d) {
+  let catatan = '';
+  const jadiBiasa = (pesan) => {
+    if (d.chapterTitle?.trim()) d.body = `${d.chapterTitle.trim()}\n\n${d.body}`;
+    d.konteks = 'baru'; d.postId = null; d.threadId = null; d.parentId = null;
+    d.storyId = null; d.chapterTitle = '';
+    if (!['catatan', 'jurnal'].includes(d.type)) d.type = 'catatan';
+    catatan = pesan;
+  };
+  if (d.postId) {
+    const p = postById(d.postId);
+    if (!p || p.deletedAt) jadiBiasa('Tulisan aslinya sudah dihapus, jadi draf edit ini sekarang tulisan biasa. Isinya tidak hilang.');
+  } else if (d.storyId) {
+    const c = ceritaById(d.storyId);
+    if (!c || c.deletedAt) jadiBiasa('Ceritanya sudah dihapus, jadi draf bab ini sekarang catatan biasa. Isinya tidak hilang.');
+  } else if (d.parentId) {
+    const p = postById(d.parentId);
+    if (!p || p.deletedAt) jadiBiasa('Tulisan induk utasnya sudah dihapus, jadi draf ini sekarang tulisan biasa. Isinya tidak hilang.');
+  }
+  return catatan;
+}
+
+function labelDraf(d) {
+  if (d.konteks === 'inline') return 'Jurnal · komposer Beranda';
+  if (d.postId) return 'Edit tulisan';
+  if (d.storyId) { const c = ceritaById(d.storyId); return c && !c.deletedAt ? `Cerita · ${c.title}` : 'Cerita sudah dihapus'; }
+  if (d.parentId) { const p = postById(d.parentId); return p && !p.deletedAt ? 'Lanjutan utas' : 'Utas sudah dihapus'; }
+  return d.type === 'jurnal' ? 'Jurnal' : 'Catatan';
 }
 
 // ---------- Sinkronisasi GitHub (Tahap 2) ----------
@@ -436,6 +541,8 @@ function layarBeranda() {
     const kata = hari.reduce((n, p) => n + M.jumlahKata(p.body), 0);
     isi = `<h1 class="tanggal-besar">${esc(M.tanggalPanjang(new Date()))}</h1>
       <p class="ringkas">${hari.length} catatan · ${kata} kata</p>`;
+    const drafLain = S.drafts.filter((d) => d.id !== 'inline').length;
+    if (drafLain) isi += `<button class="tautan-draf" data-aksi="buka-draf">Draf · ${drafLain} tulisan belum selesai <span aria-hidden="true">›</span></button>`;
     {
       isi += `<div class="komposer-inline">${avatarHtml()}
         <div class="isi">
@@ -577,6 +684,7 @@ function layarProfil() {
     <div class="daftar">
       <button data-aksi="ekspor-vault"><span>Ekspor seluruh vault</span><span class="keterangan">ZIP · Markdown + foto</span></button>
       <button data-aksi="impor-vault"><span>Impor vault</span><span class="keterangan">Dari ZIP Jejak</span></button>
+      <button data-aksi="buka-draf"><span>Draf</span><span class="keterangan">${S.drafts.length} belum selesai · di perangkat ini saja</span></button>
       <button data-aksi="nav" data-id="tong-sampah"><span>Tong sampah</span><span class="keterangan">${sampah} tulisan</span></button>
     </div>
     <h2 class="bagian">Pengaturan</h2>
@@ -605,6 +713,22 @@ function layarTongSampah() {
           <button class="btn bahaya" data-aksi="hapus-permanen" data-id="${p.id}">Hapus permanen</button>
         </div></div>`).join('')
       : kosongHtml('Tong sampah kosong', 'Tidak ada tulisan yang menunggu keputusan.')}`;
+}
+
+function layarDraf() {
+  const daftar = [...S.drafts].sort((a, b) => (b.diubahPada || '').localeCompare(a.diubahPada || ''));
+  return `<button class="kembali" data-aksi="nav" data-id="${S.kembaliDraf}">‹ Kembali</button>
+    <h1 class="judul-layar">Draf</h1>
+    <p class="ringkas" style="line-height:1.52">Tulisan yang belum selesai, tersimpan sendiri selagi kamu menulis. Draf hanya ada di perangkat ini — tidak tersinkron ke GitHub dan tidak ikut ekspor vault sampai kamu menyimpannya.</p>
+    ${daftar.length ? daftar.map((d) => `<div class="kartu kartu-draf">
+        <div class="label-jenis">${esc(labelDraf(d))}</div>
+        <p class="teks" style="line-height:1.52;margin:6px 0 0;white-space:pre-wrap">${esc((d.body || '').trim().slice(0, 300) || '(belum ada teks)')}</p>
+        <p class="ringkas" style="margin:12px 0">Terakhir ditulis ${esc(M.labelWaktuPost({ createdAt: d.diubahPada }))}${d.media?.length ? ` · ${d.media.length} foto` : ''}${d.chapterTitle?.trim() ? ` · ${esc(d.chapterTitle.trim())}` : ''}</p>
+        <div style="display:flex;gap:10px">
+          <button class="btn" data-aksi="lanjut-draf" data-id="${d.id}">Lanjutkan</button>
+          <button class="btn sekunder" data-aksi="hapus-draf" data-id="${d.id}" style="color:var(--danger)">Hapus draf</button>
+        </div></div>`).join('')
+      : kosongHtml('Tidak ada draf', 'Begitu kamu mulai menulis dan berhenti di tengah, tulisannya menunggu di sini.')}`;
 }
 
 function layarSinkronisasi() {
@@ -652,9 +776,9 @@ function render({ fokus = null } = {}) {
   if (!S.profil) { app.innerHTML = onboardingHtml(); pasangOnboarding(); return; }
   const layar = {
     beranda: layarBeranda, arsip: layarArsip, cerita: layarCerita, profil: layarProfil,
-    utas: layarUtas, 'detail-cerita': layarDetailCerita, 'tong-sampah': layarTongSampah, sinkronisasi: layarSinkronisasi,
+    utas: layarUtas, 'detail-cerita': layarDetailCerita, 'tong-sampah': layarTongSampah, sinkronisasi: layarSinkronisasi, draf: layarDraf,
   }[S.layar]();
-  const navAktif = { utas: 'beranda', 'detail-cerita': 'cerita', 'tong-sampah': 'profil', sinkronisasi: 'profil' }[S.layar] || S.layar;
+  const navAktif = { utas: 'beranda', 'detail-cerita': 'cerita', 'tong-sampah': 'profil', sinkronisasi: 'profil', draf: S.kembaliDraf }[S.layar] || S.layar;
   const item = (id, nama, ikon) => `<button data-aksi="nav" data-id="${id}" ${navAktif === id ? 'aria-current="page"' : ''}>${ikon}${nama}</button>`;
   app.innerHTML = `<div class="kolom">
       <header class="kepala"><div class="baris-judul">
@@ -693,6 +817,7 @@ function pasangInputLayar() {
   const inline = $('#inline');
   inline?.addEventListener('input', () => {
     S.drafInline = inline.value;
+    jadwalSimpanDrafInline();
     $('#tombol-inline').disabled = !inline.value.trim();
     inline.style.height = 'auto';
     inline.style.height = Math.min(inline.scrollHeight, 220) + 'px';
@@ -762,9 +887,55 @@ function tutupLembar() {
   S.komposer = null;
 }
 
+// Menutup komposer bukan membuang tulisan: drafnya ditulis dulu, lalu
+// dikatakan terus terang di mana ia menunggu.
+async function tutupLembarAman() {
+  const k = S.komposer;
+  if (!k) { tutupLembar(); return; }
+  const ada = drafBerisi(k) && !(k.postId && !drafEditBerbeda(k));
+  await simpanDrafKomposerSekarang().catch(() => {});
+  const y = window.scrollY;
+  tutupLembar();
+  render(); window.scrollTo(0, y);
+  if (ada) toast('Draf tersimpan di perangkat ini');
+}
+
+function mediaKomposerDariDraf(d) {
+  return (d.media || []).flatMap((m) => {
+    if (m.id) return S.media.has(m.id) ? [{ id: m.id, url: urlUntuk(m.id) }] : [];
+    return m.blob ? [{ id: null, blob: m.blob, namaAsli: m.namaAsli || '', url: URL.createObjectURL(m.blob) }] : [];
+  });
+}
+
 function bukaKomposer(pilihan = {}) {
+  // Draf yang sudah ada untuk konteks ini dilanjutkan, bukan ditimpa kosong:
+  // draf tertentu dari daftar, edit tulisan itu, bab cerita itu, utas itu.
+  let d = pilihan.drafId ? drafById(pilihan.drafId) : null;
+  if (!d && pilihan.postId) d = S.drafts.find((x) => x.postId === pilihan.postId);
+  if (!d && pilihan.storyId) d = S.drafts.find((x) => !x.postId && x.storyId === pilihan.storyId);
+  if (!d && pilihan.parentId) d = S.drafts.find((x) => !x.postId && x.parentId === pilihan.parentId);
+  if (d) {
+    const catatan = siapkanDraf(d);
+    S.komposer = {
+      drafId: d.id, konteks: d.konteks, postId: d.postId, threadId: d.threadId,
+      parentId: d.parentId, storyId: d.storyId, type: d.type, body: d.body || '',
+      mood: d.mood || '', tagsText: d.tagsText || '', chapterTitle: d.chapterTitle || '',
+      media: mediaKomposerDariDraf(d),
+      catatanDraf: catatan || (d.postId
+        ? 'Draf edit dipulihkan. Tulisan aslinya belum berubah sampai kamu menekan Simpan.'
+        : ''),
+      drafEdit: !!d.postId && !catatan,
+    };
+    if (catatan) simpanDrafKomposerSekarang().catch(() => {});
+    gambarKomposer();
+    setTimeout(() => $('#k-body')?.focus(), 60);
+    return;
+  }
   const p = pilihan.postId ? postById(pilihan.postId) : null;
   S.komposer = {
+    drafId: M.uid(),
+    konteks: p ? 'edit' : pilihan.storyId ? 'cerita' : pilihan.parentId ? 'utas' : 'baru',
+    catatanDraf: '', drafEdit: false,
     postId: p?.id || null,
     threadId: pilihan.threadId ?? p?.threadId ?? null,
     parentId: pilihan.parentId ?? p?.parentId ?? null,
@@ -797,6 +968,7 @@ function gambarKomposer() {
       <span class="judul">${esc(judulKomposer())}</span>
       <button class="btn" data-aksi="simpan-komposer" id="k-simpan" ${k.body.trim() || k.media.length ? '' : 'disabled'}>Simpan</button>
     </div>
+    ${k.catatanDraf ? `<div class="catatan-draf" role="note"><span>${esc(k.catatanDraf)}</span>${k.drafEdit ? '<button type="button" class="tautan" data-aksi="buang-draf-edit">Buang draf edit</button>' : ''}</div>` : ''}
     ${!k.storyId && !k.parentId ? `<div class="lapangan" style="margin-top:4px"><span class="nama">Jenis tulisan</span>
       <span class="chip-baris">${[['catatan', 'Catatan'], ['jurnal', 'Jurnal']].map(([id, nama]) => `<button type="button" class="chip" data-aksi="pilih-jenis" data-id="${id}" aria-pressed="${k.type === id}">${nama}</button>`).join('')}</span>
     </div>` : ''}
@@ -822,9 +994,10 @@ function gambarKomposer() {
   $('#k-body').addEventListener('input', (e) => {
     k.body = e.target.value;
     $('#k-simpan').disabled = !(k.body.trim() || k.media.length);
+    jadwalSimpanDraf();
   });
-  $('#k-tag').addEventListener('input', (e) => { k.tagsText = e.target.value; });
-  $('#k-bab')?.addEventListener('input', (e) => { k.chapterTitle = e.target.value; });
+  $('#k-tag').addEventListener('input', (e) => { k.tagsText = e.target.value; jadwalSimpanDraf(); });
+  $('#k-bab')?.addEventListener('input', (e) => { k.chapterTitle = e.target.value; jadwalSimpanDraf(); });
   $('#k-file').addEventListener('change', async (e) => {
     const files = [...e.target.files].slice(0, 10 - k.media.length);
     for (const f of files) {
@@ -834,6 +1007,7 @@ function gambarKomposer() {
       } catch (err) { toast(err.message); }
     }
     gambarKomposer();
+    simpanDrafKomposerSekarang().catch(() => {});
   });
 }
 
@@ -850,6 +1024,7 @@ async function simpanKomposer() {
   const k = S.komposer;
   const body = k.body.trim();
   if (!body && !k.media.length) return;
+  k.selesai = true; clearTimeout(timerDraf);
   const mediaIds = [];
   for (const m of k.media) mediaIds.push(m.id || await simpanMediaBaru(m.blob, m.namaAsli));
   const tags = M.kumpulkanTag(k.tagsText, body);
@@ -859,12 +1034,13 @@ async function simpanKomposer() {
     const berubah = p.body !== body || (!p.storyId && p.type !== k.type) || p.mood !== k.mood || p.chapterTitle !== k.chapterTitle.trim()
       || JSON.stringify(p.tags) !== JSON.stringify(tags) || JSON.stringify(p.media) !== JSON.stringify(mediaIds);
     tutupLembar();
-    if (!berubah) { toast('Tidak ada perubahan'); return; }
+    if (!berubah) { await hapusDrafId(k.drafId); render(); toast('Tidak ada perubahan'); return; }
     Object.assign(p, { body, mood: k.mood, tags, media: mediaIds, chapterTitle: k.chapterTitle.trim() });
     if (!p.storyId) p.type = k.type;
     p.editedAt = new Date().toISOString();
     p.version += 1;
     await simpanPost(p);
+    await hapusDrafId(k.drafId);
     S.sorotId = p.id;
     render();
     toast('Perubahan disimpan');
@@ -880,8 +1056,8 @@ async function simpanKomposer() {
   });
   if (!k.storyId && !k.threadId) post.threadId = post.id;
   await simpanPost(post, 'buat');
+  await hapusDrafId(k.drafId);
   tutupLembar();
-  S.drafInline = '';
   S.sorotId = post.id;
   if (post.storyId) { S.layar = 'detail-cerita'; S.ceritaId = post.storyId; }
   else if (post.parentId) { S.layar = 'utas'; S.utasId = post.threadId; }
@@ -1112,22 +1288,52 @@ async function tangani(aksi, id, el) {
     case 'bersihkan-cari':
       S.cariArsip = '';
       render({ fokus: id }); break;
-    case 'tulis-baru': bukaKomposer({ body: S.drafInline }); break;
-    case 'komposer-penuh': bukaKomposer({ body: S.drafInline, type: 'jurnal' }); break;
+    case 'tulis-baru': case 'komposer-penuh': {
+      // Teks inline pindah jadi draf komposer penuh, bukan diduplikasi.
+      const body = S.drafInline;
+      if (body.trim()) { clearTimeout(timerDrafInline); S.drafInline = ''; await hapusDrafId('inline'); }
+      bukaKomposer({ body, type: aksi === 'komposer-penuh' ? 'jurnal' : 'catatan' });
+      if (body.trim()) await simpanDrafKomposerSekarang();
+      break;
+    }
+    case 'buka-draf':
+      S.kembaliDraf = ['beranda', 'profil'].includes(S.layar) ? S.layar : 'beranda';
+      S.layar = 'draf'; render(); window.scrollTo(0, 0); break;
+    case 'lanjut-draf':
+      if (id === 'inline') { S.layar = 'beranda'; S.tab = 'hari-ini'; render({ fokus: 'inline' }); window.scrollTo(0, 0); }
+      else if (drafById(id)) bukaKomposer({ drafId: id });
+      break;
+    case 'hapus-draf': {
+      const d = drafById(id);
+      if (d) konfirmasi('Hapus draf?', `Draf ${labelDraf(d).toLowerCase()} ini akan hilang dari perangkat ini dan tidak bisa dipulihkan. Tulisan yang sudah tersimpan tidak terpengaruh.`, 'Hapus draf', 'hapus-draf-ya', id);
+      break;
+    }
+    case 'hapus-draf-ya':
+      if (id === 'inline') S.drafInline = '';
+      await hapusDrafId(id);
+      tutupLembar(); render(); toast('Draf dihapus');
+      break;
+    case 'buang-draf-edit': {
+      const k = S.komposer;
+      if (k?.postId) { await hapusDrafId(k.drafId); bukaKomposer({ postId: k.postId }); }
+      break;
+    }
     case 'simpan-inline': {
       const body = S.drafInline.trim();
       if (!body) break;
       const post = M.newPost({ body, type: 'jurnal', tags: M.kumpulkanTag('', body) });
+      clearTimeout(timerDrafInline);
       await simpanPost(post, 'buat');
+      await hapusDrafId('inline');
       S.drafInline = ''; S.sorotId = post.id; S.tab = 'hari-ini';
       render(); toast('Tersimpan di perangkat ini');
       break;
     }
-    case 'tutup-lembar': tutupLembar(); break;
-    case 'tutup-lembar-luar': if (el.classList.contains('tirai')) tutupLembar(); break;
+    case 'tutup-lembar': await tutupLembarAman(); break;
+    case 'tutup-lembar-luar': if (el.classList.contains('tirai')) await tutupLembarAman(); break;
     case 'simpan-komposer': await simpanKomposer(); break;
     case 'tambah-foto': $('#k-file')?.click(); break;
-    case 'buang-foto': S.komposer.media.splice(Number(id), 1); gambarKomposer(); break;
+    case 'buang-foto': S.komposer.media.splice(Number(id), 1); gambarKomposer(); jadwalSimpanDraf(); break;
     case 'buka-foto': {
       const p = postById(id);
       if (p) bukaLightbox(p.media.filter((mid) => S.media.has(mid)).map(urlUntuk), Number(el.dataset.indeks) || 0, el);
@@ -1138,10 +1344,10 @@ async function tangani(aksi, id, el) {
       break;
     case 'pilih-jenis':
       S.komposer.type = id;
-      gambarKomposer(); break;
+      gambarKomposer(); jadwalSimpanDraf(); break;
     case 'pilih-mood':
       S.komposer.mood = S.komposer.mood === id ? '' : id;
-      gambarKomposer(); break;
+      gambarKomposer(); jadwalSimpanDraf(); break;
     case 'buka-teks': case 'tutup-teks': {
       const y = window.scrollY;
       if (aksi === 'buka-teks') S.teksTerbuka.add(id); else S.teksTerbuka.delete(id);
@@ -1348,7 +1554,7 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'ArrowRight') geserLightbox(1);
     return; // lembar di bawah pratinjau tidak ikut tertutup
   }
-  if (e.key === 'Escape') tutupLembar();
+  if (e.key === 'Escape') tutupLembarAman();
 });
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
@@ -1358,6 +1564,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localho
 // Kait kecil untuk pengujian otomatis; tidak mengirim apa pun ke mana pun.
 window.__jejak = { S, M, DB, render, simpanPost, imporVault, fileVault, buatZip, bacaZip,
   jalankanSinkron, aturFetchSync: (f) => { fetchSync = f; } };
+
+// iOS bisa membunuh PWA tanpa peringatan; draf ditulis begitu aplikasi
+// disembunyikan, tidak menunggu debounce.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { simpanDrafKomposerSekarang().catch(() => {}); simpanDrafInlineSekarang().catch(() => {}); }
+});
+window.addEventListener('pagehide', () => { simpanDrafKomposerSekarang().catch(() => {}); simpanDrafInlineSekarang().catch(() => {}); });
 
 window.addEventListener('online', () => jalankanSinkron());
 window.addEventListener('offline', () => { if (S.sync && S.statusSync !== 'menyinkronkan') { S.statusSync = S.antrean ? 'menunggu' : S.statusSync; render(); } });
