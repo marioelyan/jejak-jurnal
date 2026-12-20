@@ -52,11 +52,22 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .kepala .baris-judul { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
 .merek { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
 .judul-layar { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin: 10px 0 4px; }
-.offline {
-  font-size: 12px; color: var(--muted); border: 1px solid var(--border);
-  padding: 4px 10px; border-radius: 999px; display: inline-flex; gap: 6px; align-items: center;
+/* Lampu sinkronisasi: titik kecil saja, area ketuknya tetap nyaman. */
+.lampu-sync {
+  width: 44px; height: 40px; margin-right: -12px;
+  display: grid; place-items: center; background: none; border: 0;
+  -webkit-tap-highlight-color: transparent;
 }
-.offline::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.lampu-sync .titik { width: 10px; height: 10px; border-radius: 50%; }
+.lampu-sync.merah .titik { background: #d70015; }
+.lampu-sync.oranye .titik { background: #e86a00; animation: denyut-sync 1.2s ease-in-out infinite; }
+.lampu-sync.hijau .titik { background: #1a8f3c; }
+@media (prefers-color-scheme: dark) {
+  .lampu-sync.merah .titik { background: #ff453a; }
+  .lampu-sync.oranye .titik { background: #ff9f0a; }
+  .lampu-sync.hijau .titik { background: #30d158; }
+}
+@keyframes denyut-sync { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 
 .tab { display: flex; gap: 28px; border-bottom: 1px solid var(--border); margin-top: 8px; }
 .tab button {

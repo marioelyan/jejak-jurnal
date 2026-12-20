@@ -136,6 +136,15 @@ function labelStatusSync() {
   return 'Tersinkron · GitHub';
 }
 
+// Lampu status di pojok kanan atas: hijau tersinkron, oranye menyinkronkan,
+// merah belum tersinkron (menunggu, offline, gagal, atau belum terhubung).
+function warnaStatusSync() {
+  if (!S.sync) return 'merah';
+  if (S.statusSync === 'menyinkronkan') return 'oranye';
+  if (S.statusSync === 'tersinkron') return 'hijau';
+  return 'merah';
+}
+
 async function jalankanSinkron({ manual = false } = {}) {
   if (!S.sync || syncBerjalan) return;
   if (!navigator.onLine) { S.statusSync = 'menunggu'; if (manual) { render(); toast('Sedang offline. Perubahanmu menunggu dengan aman.'); } return; }
@@ -636,7 +645,7 @@ function render({ fokus = null } = {}) {
   const item = (id, nama, ikon) => `<button data-aksi="nav" data-id="${id}" ${navAktif === id ? 'aria-current="page"' : ''}>${ikon}${nama}</button>`;
   app.innerHTML = `<div class="kolom">
       <header class="kepala"><div class="baris-judul">
-        <span class="merek">Jejak</span><span class="offline">${esc(labelStatusSync())}</span>
+        <span class="merek">Jejak</span><button class="lampu-sync ${warnaStatusSync()}" data-aksi="nav" data-id="sinkronisasi" aria-label="Status sinkronisasi: ${esc(labelStatusSync())}. Buka sinkronisasi" title="${esc(labelStatusSync())}"><span class="titik" aria-hidden="true"></span></button>
       </div></header>
       <main>${layar}</main>
     </div>
