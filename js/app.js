@@ -40,6 +40,7 @@ const S = {
   ceritaId: null,
   sorotId: null,
   drafInline: '',
+  teksTerbuka: new Set(), // id tulisan yang sedang dibuka penuh; hanya sesi ini
   komposer: null,
   sync: null,            // {owner, repo, token, lastSyncAt} — token hanya di perangkat ini
   statusSync: 'lokal',   // lokal | menunggu | menyinkronkan | tersinkron | gagal
@@ -362,7 +363,24 @@ function bukaLightbox(urls, indeks = 0, pemicu = null) {
   el.querySelector('.lightbox-tutup').focus({ preventScroll: true });
 }
 
-function postHtml(post, { garis = false, konteks = true } = {}) {
+// Batas tampilan lembut: sampai 140 kata tampil utuh (toleransi supaya
+// tulisan yang hanya sedikit lewat tidak dapat tombol konyol); di atas itu
+// cuplikan 120 kata pertama + "Baca selengkapnya". Bukan batas menulis.
+const KATA_CUPLIKAN = 120, KATA_UTUH = 140;
+function teksPostHtml(post, utuh) {
+  const kata = [...String(post.body || '').matchAll(/\S+/g)];
+  if (utuh || kata.length <= KATA_UTUH) return `<p class="teks">${esc(post.body)}</p>`;
+  if (S.teksTerbuka.has(post.id)) {
+    return `<p class="teks">${esc(post.body)}</p>
+      <button type="button" class="baca-lengkap" data-aksi="tutup-teks" data-id="${post.id}" aria-expanded="true">Tutup</button>`;
+  }
+  const akhir = kata[KATA_CUPLIKAN - 1];
+  const cuplikan = post.body.slice(0, akhir.index + akhir[0].length);
+  return `<p class="teks">${esc(cuplikan)}…</p>
+      <button type="button" class="baca-lengkap" data-aksi="buka-teks" data-id="${post.id}" aria-expanded="false">Baca selengkapnya</button>`;
+}
+
+function postHtml(post, { garis = false, konteks = true, utuh = false } = {}) {
   const edit = M.labelEdit(post);
   const cerita = post.storyId ? ceritaById(post.storyId) : null;
   const jumlahBalasan = post.threadId ? isiUtas(post.threadId).length - 1 : 0;
@@ -381,7 +399,7 @@ function postHtml(post, { garis = false, konteks = true } = {}) {
       <div class="label-jenis">${esc(M.labelJenis(post))}</div>
       ${konteks && cerita ? `<div class="label-konteks">${esc(cerita.title)}</div>` : ''}
       ${post.chapterTitle ? `<div class="label-bab">${esc(post.chapterTitle)}</div>` : ''}
-      <p class="teks">${esc(post.body)}</p>
+      ${teksPostHtml(post, utuh)}
       ${fotoHtml(post)}
       ${meta ? `<div class="meta">${meta}</div>` : ''}
       <div class="aksi-post">
@@ -522,7 +540,7 @@ function layarDetailCerita() {
       <button class="btn" data-aksi="lanjut-cerita" data-id="${s.id}">${bab.length ? 'Lanjutkan cerita' : 'Tulis bab pertama'}</button>
       ${bab.length ? `<button class="btn sekunder" data-aksi="ekspor-cerita" data-id="${s.id}">Ekspor Markdown</button>` : ''}
     </div>
-    ${bab.length ? bab.map((p, i) => postHtml(p, { garis: i < bab.length - 1, konteks: false })).join('')
+    ${bab.length ? bab.map((p, i) => postHtml(p, { garis: i < bab.length - 1, konteks: false, utuh: true })).join('')
       : kosongHtml('Belum ada bab', 'Bab pertama tidak harus bagus. Ia hanya harus ada.')}`;
 }
 
@@ -532,7 +550,7 @@ function layarUtas() {
   return `<button class="kembali" data-aksi="nav" data-id="beranda">‹ Kembali</button>
     <h1 class="judul-layar">Utas</h1>
     <p class="ringkas">${posts.length} tulisan</p>
-    ${posts.map((p, i) => postHtml(p, { garis: i < posts.length - 1 })).join('')}
+    ${posts.map((p, i) => postHtml(p, { garis: i < posts.length - 1, utuh: true })).join('')}
     <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap">
       <button class="btn" data-aksi="lanjut-utas" data-id="${posts[posts.length - 1].id}">Lanjutkan utas</button>
       <button class="btn sekunder" data-aksi="ekspor-utas" data-id="${S.utasId}">Ekspor Markdown</button>
@@ -1124,6 +1142,11 @@ async function tangani(aksi, id, el) {
     case 'pilih-mood':
       S.komposer.mood = S.komposer.mood === id ? '' : id;
       gambarKomposer(); break;
+    case 'buka-teks': case 'tutup-teks': {
+      const y = window.scrollY;
+      if (aksi === 'buka-teks') S.teksTerbuka.add(id); else S.teksTerbuka.delete(id);
+      render(); window.scrollTo(0, y); break;
+    }
     case 'menu-post': menuPost(id); break;
     case 'edit-post': bukaKomposer({ postId: id }); break;
     case 'penting': case 'penting-menu': {
