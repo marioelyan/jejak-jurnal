@@ -80,13 +80,19 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   width: 36px; height: 36px; color: var(--muted); font-size: 18px;
 }
 
-.komposer-inline { display: flex; gap: 12px; padding: 6px 0 20px; border-bottom: 1px solid var(--border); }
+.komposer-inline {
+  display: flex; gap: 12px; padding: 14px 14px 12px; margin-bottom: 8px;
+  background: var(--surface); border-radius: 18px;
+}
+.komposer-inline:focus-within { box-shadow: inset 0 0 0 1.5px var(--muted); }
+.komposer-inline .btn:disabled { opacity: .45; }
 .komposer-inline .isi { flex: 1; min-width: 0; }
 .komposer-inline textarea {
   width: 100%; border: 0; background: none; resize: none; padding: 8px 0 4px;
   font-size: 16px; line-height: 1.52; min-height: 42px;
 }
 .komposer-inline textarea:focus { outline: none; }
+.komposer-inline textarea::placeholder { color: var(--muted); }
 .aksi-komposer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
 .tautan { color: var(--muted); font-size: 14px; font-weight: 600; min-height: 40px; display: inline-flex; align-items: center; gap: 7px; }
 .tautan:active { color: var(--text); }
