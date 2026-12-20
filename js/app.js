@@ -47,6 +47,7 @@ const S = {
   sync: null,            // {owner, repo, token, lastSyncAt} — token hanya di perangkat ini
   statusSync: 'lokal',   // lokal | menunggu | menyinkronkan | tersinkron | gagal
   galatSync: '',
+  isianSync: { owner: '', repo: '' }, // ketikan formulir hubungkan; sesi ini saja, bukan isian awal
   antrean: 0,
   tombstones: { posts: {}, media: {} },
 };
@@ -740,9 +741,9 @@ function layarSinkronisasi() {
     <h1 class="judul-layar">Sinkronisasi GitHub</h1>
     <p class="ringkas" style="line-height:1.52">Jurnalmu tetap ditulis offline di perangkat ini. Saat ada internet, Jejak menyinkronkannya sebagai file Markdown dan foto ke satu repo <strong>privat</strong> milikmu, supaya bisa pulih di perangkat baru. Repo publik akan ditolak.</p>
     <label class="lapangan"><span class="nama">Pemilik repo</span>
-      <input class="isian" id="s-owner" value="marioelyan" autocapitalize="none" autocomplete="off"></label>
+      <input class="isian" id="s-owner" value="${esc(S.isianSync.owner)}" placeholder="nama-pengguna" autocapitalize="none" autocomplete="off"></label>
     <label class="lapangan"><span class="nama">Nama repo privat</span>
-      <input class="isian" id="s-repo" value="jejak-vault" autocapitalize="none" autocomplete="off"></label>
+      <input class="isian" id="s-repo" value="${esc(S.isianSync.repo)}" placeholder="jejak-vault" autocapitalize="none" autocomplete="off"></label>
     <label class="lapangan"><span class="nama">Token GitHub</span>
       <input class="isian" id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
     <p class="ringkas" style="line-height:1.52">Pakai fine-grained token yang hanya boleh mengakses repo vault ini, dengan izin Contents baca-tulis. Token hanya tinggal di perangkat ini — tidak masuk repo, ekspor, atau catatan mana pun.</p>
@@ -1497,6 +1498,9 @@ async function tangani(aksi, id, el) {
       const owner = $('#s-owner').value.trim();
       const repo = $('#s-repo').value.trim();
       const token = $('#s-token').value.trim();
+      // Ingat ketikannya untuk sesi ini: token yang ditolak tidak boleh
+      // membuat pemilik/repo yang baru diketik ikut terhapus saat render.
+      S.isianSync = { owner, repo };
       const galat = $('#s-galat');
       if (!owner || !repo || !token) { galat.textContent = 'Isi pemilik, nama repo, dan tokennya dulu.'; break; }
       $('#s-hubungkan').disabled = true;
